@@ -7,7 +7,12 @@
 window.EP_SETTINGS = {
   speechLang: 'en-US',      // language for the speech recognition
   targetSeconds: 60,        // suggested speaking time per day (seconds)
-  storageKey: 'englishpractice.v1'
+  storageKey: 'englishpractice.v1',
+  // AI feedback (step 3). Only the topic and your words are sent here.
+  feedbackUrl: 'https://english-feedback.awni-naoum.workers.dev/',
+  maxChars: 1500,           // the feedback service accepts up to this many characters
+  feedbackWaitSeconds: 40,  // give up waiting after this long
+  readAloudRate: 0.9        // speed of the Read aloud voice (1 = normal)
 };
 
 // Words shown on screen
@@ -31,7 +36,28 @@ window.EP_TEXT = {
   networkError: "Speech recognition needs an internet connection. Check your connection and try again.",
   emptyAnswer: 'Say or type something first.',
   feedbackTitle: 'Feedback',
-  feedbackSoon: 'Coming soon: your mistakes, a better way to say it, and 3 new words, read aloud.',
+  feedbackSoon: 'Save your answer to get feedback: your mistakes, a better way to say it, and 3 new words.',
+  feedbackLoading: 'Checking your English… this takes a few seconds.',
+  mistakesTitle: 'Your mistakes',
+  noMistakes: 'No mistakes found. Well done!',
+  youSaid: 'You said',
+  betterSaid: 'Better',
+  betterTitle: 'A better way to say it',
+  wordsTitle: '3 new words',
+  tipTitle: 'Tip',
+  readAloud: 'Read aloud',
+  stopReading: 'Stop',
+  practiseAgain: 'Practise again',
+  newTopic: 'New topic',
+  getFeedback: 'Get feedback',
+  tryAgain: 'Try again',
+  noFeedbackYet: 'No feedback for this practice yet.',
+  errDailyLimit: "You've used today's free feedback. Practise again tomorrow.",
+  errOffline: "No internet connection. Your answer is saved. Tap Try again when you're online.",
+  errTooLong: 'Your answer is {n} characters. Feedback works up to {max} characters (about 250 words). Your answer is saved. Make it shorter and save again to get feedback.',
+  errServer: "Feedback didn't work this time. Your answer is saved. Tap Try again.",
+  errNotAllowed: "The feedback service didn't accept the request. Your answer is saved.",
+  tooLongHint: 'Over {max} characters: too long for feedback.',
   historyEmpty: 'No practice saved yet. Your saved days will appear here.',
   deleteConfirm: 'Delete this practice?',
   backup: 'Save backup file',
@@ -43,7 +69,7 @@ window.EP_TEXT = {
   streak: 'day streak',
   sessions: 'practices',
   words: 'words',
-  aboutText: 'Step 1: daily topic, speaking, text and history. AI feedback comes in a later step.'
+  aboutText: 'Daily topic, speaking, text, history, and AI feedback on every saved answer. Only the topic and your words are sent for feedback.'
 };
 
 // Daily topics. Each has a title and a few questions to help you talk.

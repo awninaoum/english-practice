@@ -1,6 +1,6 @@
 // Service worker: lets the app install on the phone and open offline.
 // Raise the version (ep-1 -> ep-2 ...) on every update, so phones pick up the change.
-const CACHE = 'ep-1';
+const CACHE = 'ep-2';
 const FILES = ['./', 'index.html', 'app.js', 'library.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {

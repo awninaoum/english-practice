@@ -4,7 +4,7 @@
 //  browser's localStorage (key in EP_SETTINGS.storageKey).
 // =============================================================
 
-const APP_VERSION = 'ep-1';           // keep in step with CACHE in sw.js
+const APP_VERSION = 'ep-2';           // keep in step with CACHE in sw.js
 const S = window.EP_SETTINGS;
 const T = window.EP_TEXT;
 const TOPICS = window.EP_TOPICS;
@@ -82,6 +82,8 @@ function fillText() {
   $('saveBtn').textContent = T.save;
   $('answer').placeholder = T.placeholder;
   $('feedbackTitle').textContent = T.feedbackTitle;
+  $('againBtn').textContent = T.practiseAgain;
+  $('newTopicBtn').textContent = T.newTopic;
   $('tabToday').textContent = T.todayTab;
   $('tabHistory').textContent = T.historyTab;
   $('tabMore').textContent = T.moreTab;
@@ -140,6 +142,9 @@ function storeDraft() {
 function updateMeter() {
   $('timeShown').textContent = fmtTime(seconds);
   $('wordsShown').textContent = countWords($('answer').value);
+  const over = $('answer').value.trim().length > S.maxChars;
+  $('tooLongHint').textContent = over ? fill(T.tooLongHint) : '';
+  $('tooLongHint').classList.toggle('hidden', !over);
 }
 function markUnsaved() {
   $('saveBtn').disabled = false;
@@ -160,6 +165,7 @@ function saveAnswer() {
     state.entries.push(entry);
     currentEntryId = entry.id;
   }
+  if (entry.text !== text || entry.topic !== topic) { entry.feedback = null; delete entry.feedbackError; }
   entry.savedAt = new Date().toISOString();
   entry.topic = topic;
   entry.text = text;
@@ -170,9 +176,8 @@ function saveAnswer() {
   toast(T.saved);
   renderHistory();
 
-  // ---------- STEP 3 GOES HERE ----------
-  // After saving, send the answer for feedback and show it:
-  //   getFeedback(entry).then((fb) => { entry.feedback = fb; saveState(); renderFeedback(fb); });
+  // Send the saved answer for feedback and show it.
+  requestFeedback(entry, true);
 }
 
 function startAgain() {
@@ -186,22 +191,205 @@ function startAgain() {
   markUnsaved();
   renderFeedback(null);
 }
-
-// ---------- STEP 3: feedback (placeholder, not built yet) ----------
-// getFeedback(entry) will send entry.topic and entry.text to the small
-// Cloudflare Worker (step 2), which asks the AI and returns:
-//   { mistakes: [{ wrong, right, why }], betterVersion: '...', newWords: [{ word, meaning, example }] }
-// renderFeedback(fb) will show it, with buttons to read it aloud using
-// the phone's built-in voice (speechSynthesis).
-async function getFeedback(entry) {
-  return null; // not built yet
+function practiseAgain() {          // same topic, empty answer
+  startAgain();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
-function renderFeedback(fb) {
-  if (!fb) {
-    $('feedbackBody').textContent = T.feedbackSoon;
+function newTopicAndAgain() {       // new topic, empty answer
+  startAgain();
+  anotherTopic();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+// ---------- AI feedback ----------
+// Sends ONLY the topic and the answer text to the small Cloudflare Worker,
+// which asks the AI and returns:
+//   { mistakes: [{ said, better, why }], better_version, new_words: [{ word, meaning, example }], tip }
+// or { error: 'daily_limit' | 'too_long' | 'empty' | 'ai_error' | 'ai_format' | 'not_allowed' | 'bad_request' }
+function fill(str, n) {
+  return String(str).replace('{max}', S.maxChars.toLocaleString('en-US')).replace('{n}', n == null ? '' : n.toLocaleString('en-US'));
+}
+
+// Keep only the expected fields, as plain text, so odd replies can't break the screen.
+function cleanFeedback(raw) {
+  const str = (v) => (v == null ? '' : String(v)).trim();
+  const arr = (v) => (Array.isArray(v) ? v : []);
+  const fb = {
+    mistakes: arr(raw.mistakes).map((m) => ({ said: str(m && m.said), better: str(m && m.better), why: str(m && m.why) }))
+      .filter((m) => m.said || m.better).slice(0, 8),
+    betterVersion: str(raw.better_version),
+    newWords: arr(raw.new_words).map((w) => ({ word: str(w && w.word), meaning: str(w && w.meaning), example: str(w && w.example) }))
+      .filter((w) => w.word).slice(0, 5),
+    tip: str(raw.tip),
+    at: new Date().toISOString()
+  };
+  if (!fb.mistakes.length && !fb.betterVersion && !fb.newWords.length && !fb.tip) return null;
+  return fb;
+}
+
+// Returns { fb } or { error: code }
+async function getFeedback(entry) {
+  if (entry.text.length > S.maxChars) return { error: 'too_long' };
+  if (navigator.onLine === false) return { error: 'offline' };
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), S.feedbackWaitSeconds * 1000);
+  let res;
+  try {
+    res = await fetch(S.feedbackUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ topic: entry.topic, text: entry.text }),
+      credentials: 'omit',
+      signal: ctrl.signal
+    });
+  } catch (e) {
+    clearTimeout(timer);
+    return { error: (e && e.name === 'AbortError') ? 'server' : 'offline' };
+  }
+  clearTimeout(timer);
+  let data = null;
+  try { data = await res.json(); } catch (e) { /* not JSON */ }
+  if (res.status === 429 || (data && data.error === 'daily_limit')) return { error: 'daily_limit' };
+  if (data && data.error) return { error: data.error };
+  if (!res.ok || !data) return { error: 'server' };
+  const fb = cleanFeedback(data);
+  return fb ? { fb } : { error: 'server' };
+}
+
+function errorText(code, entry) {
+  if (code === 'daily_limit') return T.errDailyLimit;
+  if (code === 'offline') return T.errOffline;
+  if (code === 'too_long') return fill(T.errTooLong, entry ? entry.text.length : 0);
+  if (code === 'not_allowed') return T.errNotAllowed;
+  return T.errServer;
+}
+function canRetry(code) {
+  return code !== 'daily_limit' && code !== 'too_long' && code !== 'not_allowed';
+}
+
+let feedbackFor = null; // id of the entry whose feedback is being fetched for the Today screen
+const busy = new Set(); // entry ids waiting for feedback
+
+async function requestFeedback(entry, onToday) {
+  if (busy.has(entry.id)) return;
+  busy.add(entry.id);
+  if (onToday) { feedbackFor = entry.id; renderFeedback({ loading: true }); }
+  renderHistory();
+  const sentText = entry.text;
+  const r = await getFeedback(entry);
+  busy.delete(entry.id);
+  const still = state.entries.find((e) => e.id === entry.id);
+  if (!still) { renderHistory(); return; }          // deleted while waiting
+  if (still.text !== sentText) {                    // changed and saved again while waiting
+    requestFeedback(still, feedbackFor === still.id);
     return;
   }
-  // Step 3 will draw the mistakes, better version and new words here.
+  if (r.fb) { still.feedback = r.fb; delete still.feedbackError; }
+  else still.feedbackError = r.error;
+  saveState();
+  // Only redraw Today if it is still showing this answer.
+  if (feedbackFor === entry.id && currentEntryId === entry.id) {
+    renderFeedback(r.fb ? r.fb : { error: r.error, entry });
+  }
+  renderHistory();
+}
+
+// The feedback content as HTML (used on Today and in History).
+function feedbackHtml(fb) {
+  let h = '';
+  h += '<div class="fb-sec"><div class="fb-head"><h4>' + escapeHtml(T.mistakesTitle) + '</h4></div>';
+  if (!fb.mistakes.length) h += '<div>' + escapeHtml(T.noMistakes) + '</div>';
+  fb.mistakes.forEach((m) => {
+    h += '<div class="mistake">' +
+      (m.said ? '<div><small>' + escapeHtml(T.youSaid) + '</small><span class="said">' + escapeHtml(m.said) + '</span></div>' : '') +
+      (m.better ? '<div><small>' + escapeHtml(T.betterSaid) + '</small><span class="better">' + escapeHtml(m.better) + '</span></div>' : '') +
+      (m.why ? '<div class="why">' + escapeHtml(m.why) + '</div>' : '') +
+      '</div>';
+  });
+  h += '</div>';
+  if (fb.betterVersion) {
+    h += '<div class="fb-sec"><div class="fb-head"><h4>' + escapeHtml(T.betterTitle) + '</h4>' + sayBtn(fb.betterVersion) + '</div>' +
+      '<div class="better-text">' + escapeHtml(fb.betterVersion) + '</div></div>';
+  }
+  if (fb.newWords.length) {
+    h += '<div class="fb-sec"><div class="fb-head"><h4>' + escapeHtml(T.wordsTitle) + '</h4></div>';
+    fb.newWords.forEach((w) => {
+      const spoken = w.word + '. ' + (w.meaning ? w.meaning + '. ' : '') + w.example;
+      h += '<div class="word"><div class="fb-head"><span class="w">' + escapeHtml(w.word) + '</span>' + sayBtn(spoken) + '</div>' +
+        (w.meaning ? '<div class="m">' + escapeHtml(w.meaning) + '</div>' : '') +
+        (w.example ? '<div class="ex">' + escapeHtml(w.example) + '</div>' : '') + '</div>';
+    });
+    h += '</div>';
+  }
+  if (fb.tip) {
+    h += '<div class="fb-sec"><div class="fb-head"><h4>' + escapeHtml(T.tipTitle) + '</h4></div><div class="tip">' + escapeHtml(fb.tip) + '</div></div>';
+  }
+  return h;
+}
+
+// renderFeedback(null) = nothing yet; ({loading}) ; ({error, entry}) ; or a feedback object
+function renderFeedback(fb) {
+  stopSpeaking();
+  const card = $('feedbackCard');
+  const body = $('feedbackBody');
+  const again = $('againRow');
+  if (!fb) {
+    feedbackFor = null;
+    card.classList.remove('has');
+    again.classList.add('hidden');
+    body.textContent = T.feedbackSoon;
+    return;
+  }
+  card.classList.add('has');
+  if (fb.loading) {
+    again.classList.add('hidden');
+    body.innerHTML = '<div class="fb-msg"><span class="spinner"></span>' + escapeHtml(T.feedbackLoading) + '</div>';
+    return;
+  }
+  again.classList.remove('hidden');
+  if (fb.error) {
+    body.innerHTML = '<div class="fb-msg">' + escapeHtml(errorText(fb.error, fb.entry)) + '</div>' +
+      (canRetry(fb.error) ? '<div class="row end" style="margin-top:10px"><button id="fbRetry">' + escapeHtml(T.tryAgain) + '</button></div>' : '');
+    const btn = $('fbRetry');
+    if (btn) btn.onclick = () => {
+      const e = state.entries.find((x) => x.id === currentEntryId);
+      if (e) requestFeedback(e, true);
+    };
+    return;
+  }
+  body.innerHTML = feedbackHtml(fb);
+}
+
+// ---------- Read aloud (phone's built-in voice, free) ----------
+const canSpeak = 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
+let speakingBtn = null;
+function sayBtn(text) {
+  if (!canSpeak) return '';
+  return '<button class="say" data-say="' + escapeHtml(text) + '">' + escapeHtml(T.readAloud) + '</button>';
+}
+function pickVoice() {
+  const voices = speechSynthesis.getVoices() || [];
+  return voices.find((v) => v.lang === S.speechLang) || voices.find((v) => (v.lang || '').startsWith('en')) || null;
+}
+function stopSpeaking() {
+  if (!canSpeak) return;
+  speechSynthesis.cancel();
+  if (speakingBtn) { speakingBtn.classList.remove('on'); speakingBtn.textContent = T.readAloud; speakingBtn = null; }
+}
+function onSayClick(btn) {
+  if (speakingBtn === btn) { stopSpeaking(); return; }
+  stopSpeaking();
+  if (listening) stopListening();
+  const u = new SpeechSynthesisUtterance(btn.getAttribute('data-say'));
+  u.lang = S.speechLang;
+  u.rate = S.readAloudRate;
+  const v = pickVoice();
+  if (v) u.voice = v;
+  u.onend = u.onerror = () => { if (speakingBtn === btn) { btn.classList.remove('on'); btn.textContent = T.readAloud; speakingBtn = null; } };
+  speakingBtn = btn;
+  btn.classList.add('on');
+  btn.textContent = T.stopReading;
+  speechSynthesis.speak(u);
 }
 
 // ---------- Speech recognition (browser's built-in, free) ----------
@@ -318,6 +506,7 @@ function streakDays() {
   while (days.has(d)) { n++; d--; }
   return n;
 }
+const openCards = {}; // history cards the user has opened, kept open when the list redraws
 function renderHistory() {
   $('statStreak').textContent = streakDays();
   $('statCount').textContent = state.entries.length;
@@ -329,16 +518,34 @@ function renderHistory() {
     return;
   }
   const sorted = state.entries.slice().sort((a, b) => (b.savedAt || '').localeCompare(a.savedAt || ''));
-  list.innerHTML = sorted.map((e) =>
-    '<div class="card entry" data-id="' + e.id + '">' +
+  list.innerHTML = sorted.map((e) => {
+    const hid = openCards[e.id] ? '' : ' hidden';
+    return '<div class="card entry" data-id="' + e.id + '">' +
       '<h3>' + escapeHtml(e.topic) + '</h3>' +
       '<div class="meta">' + escapeHtml(niceDate(e.date)) + ' · ' + e.words + ' ' + T.words + ' · ' + fmtTime(e.seconds || 0) + '</div>' +
-      '<div class="text hidden">' + escapeHtml(e.text) + '</div>' +
-      '<div class="row end hidden actions"><button class="danger" data-del="' + e.id + '">Delete</button></div>' +
-    '</div>'
-  ).join('');
+      '<div class="text' + hid + '">' + escapeHtml(e.text) + '</div>' +
+      '<div class="fb' + hid + '">' + historyFeedback(e) + '</div>' +
+      '<div class="row end' + hid + ' actions"><button class="danger" data-del="' + e.id + '">Delete</button></div>' +
+    '</div>';
+  }).join('');
+}
+function historyFeedback(e) {
+  if (busy.has(e.id)) return '<div class="fb-msg"><span class="spinner"></span>' + escapeHtml(T.feedbackLoading) + '</div>';
+  if (e.feedback && e.feedback.at) return feedbackHtml(e.feedback);
+  let h = '<div class="fb-msg">' + escapeHtml(e.feedbackError ? errorText(e.feedbackError, e) : T.noFeedbackYet) + '</div>';
+  if (!e.feedbackError || canRetry(e.feedbackError) || e.feedbackError === 'daily_limit') {
+    h += '<div class="row end" style="margin-top:8px"><button data-fb="' + e.id + '">' + escapeHtml(T.getFeedback) + '</button></div>';
+  }
+  return h;
 }
 function onHistoryClick(ev) {
+  if (ev.target.closest('[data-say]')) return; // handled by the read-aloud listener
+  const fbBtn = ev.target.closest('[data-fb]');
+  if (fbBtn) {
+    const e = state.entries.find((x) => x.id === fbBtn.getAttribute('data-fb'));
+    if (e) requestFeedback(e, e.id === currentEntryId);
+    return;
+  }
   const del = ev.target.closest('[data-del]');
   if (del) {
     if (!confirm(T.deleteConfirm)) return;
@@ -350,9 +557,11 @@ function onHistoryClick(ev) {
     return;
   }
   const card = ev.target.closest('.entry');
-  if (card) {
+  if (card && !ev.target.closest('.fb')) {
     card.querySelector('.text').classList.toggle('hidden');
+    card.querySelector('.fb').classList.toggle('hidden');
     card.querySelector('.actions').classList.toggle('hidden');
+    openCards[card.dataset.id] = !card.querySelector('.text').classList.contains('hidden');
   }
 }
 
@@ -390,6 +599,7 @@ function restoreFromFile(file) {
 
 // ---------- Tabs ----------
 function showScreen(name) {
+  stopSpeaking();
   document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('active', s.id === 'screen-' + name));
   document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('active', b.dataset.screen === name));
   if (name === 'history') renderHistory();
@@ -404,12 +614,24 @@ function init() {
   renderHistory();
   renderFeedback(null);
   const saved = currentEntryId && state.entries.find((e) => e.id === currentEntryId);
-  if (saved && saved.text === $('answer').value.trim()) markSaved();
+  if (saved && saved.text === $('answer').value.trim()) {
+    markSaved();
+    feedbackFor = saved.id;
+    if (saved.feedback && saved.feedback.at) renderFeedback(saved.feedback);
+    else if (saved.feedbackError) renderFeedback({ error: saved.feedbackError, entry: saved });
+  }
   if (!SR) showNotice(T.noSpeech);
 
   $('anotherBtn').onclick = anotherTopic;
   $('speakBtn').onclick = () => (listening ? stopListening() : startListening());
   $('retryBtn').onclick = startAgain;
+  $('againBtn').onclick = practiseAgain;
+  $('newTopicBtn').onclick = newTopicAndAgain;
+  document.addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-say]');
+    if (b) onSayClick(b);
+  });
+  if (canSpeak && speechSynthesis.addEventListener) speechSynthesis.addEventListener('voiceschanged', () => {});
   $('saveBtn').onclick = saveAnswer;
   $('answer').addEventListener('input', () => { updateMeter(); markUnsaved(); storeDraft(); });
   $('historyList').addEventListener('click', onHistoryClick);

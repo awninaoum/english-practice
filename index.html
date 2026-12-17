@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1f5fbf">
 <title>English Practice</title>
-<meta name="claude:search" content="A phone-first English speaking practice app. Each day shows a topic with a few guiding questions; you tap Speak, your words appear as text, and you save the answer. A History tab lists past practice with word counts, speaking time and a day streak, and a More tab saves or restores a backup file.">
+<meta name="claude:search" content="A phone-first English speaking practice app. Each day shows a topic with a few guiding questions; you tap Speak, your words appear as text, and you save the answer to get AI feedback: mistakes, a better version, and 3 new words read aloud. A History tab lists past practice with word counts, speaking time and a day streak, and a More tab saves or restores a backup file.">
 
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
@@ -78,6 +78,31 @@
   @media (prefers-color-scheme: dark) { .notice { background: #33270f; color: #f3d6a4; border-color: #5c4519; } }
   .hidden { display: none !important; }
   .feedback { border-style: dashed; color: var(--muted); }
+  .feedback.has { border-style: solid; color: var(--text); }
+  .fb-sec { margin-top: 14px; }
+  .fb-sec:first-child { margin-top: 0; }
+  .fb-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+  .fb-head h4 { margin: 0; font-size: 15px; }
+  .mistake { border-left: 3px solid var(--line); padding: 4px 0 4px 10px; margin: 8px 0; }
+  .mistake .said { color: var(--red); text-decoration: line-through; text-decoration-thickness: 1px; }
+  .mistake .better { color: var(--green); font-weight: 600; }
+  .mistake .why { color: var(--muted); font-size: 14px; }
+  .mistake small { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; margin-right: 4px; }
+  .better-text { background: var(--accent-soft); border-radius: 12px; padding: 10px 12px; white-space: pre-wrap; }
+  .word { padding: 8px 0; border-top: 1px solid var(--line); }
+  .word:first-of-type { border-top: 0; }
+  .word .w { font-weight: 700; font-size: 17px; }
+  .word .m { margin: 2px 0; }
+  .word .ex { color: var(--muted); font-style: italic; font-size: 14px; }
+  .tip { background: #eaf7f0; color: #145c3c; border-radius: 12px; padding: 10px 12px; }
+  @media (prefers-color-scheme: dark) { .tip { background: #12301f; color: #a6e3c3; } }
+  button.say { padding: 6px 12px; font-size: 14px; white-space: nowrap; }
+  button.say.on { background: var(--red); color: #fff; }
+  .fb-msg { color: var(--text); }
+  .spinner { display: inline-block; width: 16px; height: 16px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -3px; margin-right: 8px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .warn { color: var(--red); font-size: 14px; margin: 4px 2px 0; }
+  .entry .fb { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 12px; }
   .stats { display: flex; gap: 10px; margin-bottom: 14px; }
   .stat { flex: 1; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; text-align: center; }
   .stat b { display: block; font-size: 22px; }
@@ -133,16 +158,21 @@
       </div>
       <textarea id="answer" spellcheck="true"></textarea>
       <div class="interim" id="interim"></div>
+      <div class="warn hidden" id="tooLongHint"></div>
       <div class="row end" style="margin-top:10px">
         <button id="retryBtn"></button>
         <button class="primary" id="saveBtn"></button>
       </div>
     </div>
 
-    <!-- Step 3 will fill this card with AI feedback. -->
+    <!-- AI feedback for the saved answer. -->
     <div class="card feedback" id="feedbackCard">
       <p class="label" id="feedbackTitle"></p>
       <div id="feedbackBody"></div>
+      <div class="row end hidden" id="againRow" style="margin-top:14px">
+        <button id="newTopicBtn"></button>
+        <button class="primary" id="againBtn"></button>
+      </div>
     </div>
   </section>
 
